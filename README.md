@@ -95,8 +95,8 @@ The two blind spots are different, which is why they are combined.
 
 - **The test recording influenced the design.** The models were not trained on
   `normal_04.csv`, but I added the spike rule and the saturation gate after seeing results
-  on it. The combined 0.72 may therefore be optimistic, and needs a check on a new recording
-  with the rules frozen.
+  on it. The combined 0.72 may therefore be optimistic, and needs a check on new recordings
+  with the rules frozen. The plan for that is in [docs/confirmation.md](docs/confirmation.md).
 - **Faults are synthetic.** They were injected into real recordings. I have not yet
   checked the detectors on real faults.
 - **False alarms are too high at the deployed thresholds.** The combined detector
@@ -131,7 +131,7 @@ The two blind spots are different, which is why they are combined.
 python -m venv .venv
 .venv/Scripts/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 .venv/Scripts/python -m pip install numpy scikit-learn matplotlib pytest
-.venv/Scripts/python -m pytest                         # 57 tests
+.venv/Scripts/python -m pytest                         # 61 tests
 
 .venv/Scripts/python -m scripts.run_baseline           # baseline on one recording
 .venv/Scripts/python -m scripts.run_autoencoder        # trains models/autoencoder.pt (~15 s on a laptop CPU)

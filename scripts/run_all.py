@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.metrics import roc_curve
 
-from anomaly.baseline import StatDetector, pick_threshold
+from anomaly.baseline import StatDetector
 from anomaly.combine import combine, which_detector
 from anomaly.data import load_csv
 from anomaly.dataset import build_eval_set
@@ -30,33 +30,49 @@ def eval_set(x, rng):
     return tuple(np.concatenate(p) for p in zip(a, b))
 
 
-def main(seed=0):
-    train_w, val_w = load_split(TRAIN_FILES)
-    model, norm, ae_threshold = load_detector("models/autoencoder.pt")
+def fit_detectors(model_file="models/autoencoder.pt"):
+    """Everything learned from the training recordings. Returns (score, thresholds).
+
+    score(w) gives {method: scores}, including "combined"; thresholds are the deployed
+    ones of the four detectors inside the combination.
+    """
+    train_w, _ = load_split(TRAIN_FILES)
+    model, norm, ae_threshold = load_detector(model_file)
     base = StatDetector().fit(train_w)
     spike = SpikeRule().fit(train_w)
     stuck = StuckRule()
     bias = StillBiasRule().fit(train_w)
-
-    _, test = load_csv(TEST_FILE)
-    w, y, kinds = eval_set(test, np.random.default_rng(seed))
-
-    sat = is_saturated(w)
-    print(f"{sat.mean():.0%} of test windows hit the sensor's range limit -> reported as "
-          f"'out of range', not scored")
-    w, y, kinds = w[~sat], y[~sat], kinds[~sat]
-
-    scores = {
-        "baseline": base.score(w),
-        "autoencoder": window_score(reconstruction_error(model, norm.transform(w))),
-        "spike rule": spike.score(w),
-        "stuck rule": stuck.score(w),
-        "bias rule": bias.score(w),
-    }
     thresholds = {"autoencoder": ae_threshold, "spike rule": spike.threshold, "stuck rule": stuck.threshold - 0.5,
                   "bias rule": bias.threshold}
+
+    def score(w):
+        scores = {
+            "baseline": base.score(w),
+            "autoencoder": window_score(reconstruction_error(model, norm.transform(w))),
+            "spike rule": spike.score(w),
+            "stuck rule": stuck.score(w),
+            "bias rule": bias.score(w),
+        }
+        scores["combined"] = combine({k: scores[k] for k in thresholds}, thresholds)
+        return scores
+
+    return score, thresholds
+
+
+def scorable(w, y, kinds):
+    """Drops windows at the sensor's range limit. Returns the rest and the dropped share."""
+    sat = is_saturated(w)
+    return w[~sat], y[~sat], kinds[~sat], float(sat.mean())
+
+
+def main(seed=0):
+    score, thresholds = fit_detectors()
+    _, test = load_csv(TEST_FILE)
+    w, y, kinds, dropped = scorable(*eval_set(test, np.random.default_rng(seed)))
+    print(f"{dropped:.0%} of test windows hit the sensor's range limit -> reported as "
+          f"'out of range', not scored")
+    scores = score(w)
     parts = {k: scores[k] for k in thresholds}
-    scores["combined"] = combine(parts, thresholds)
 
     for fa in (0.01, 0.05):
         print(f"\nrecall with {fa:.0%} false alarms (same budget for every method)")

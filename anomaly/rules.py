@@ -5,7 +5,7 @@ shape like this?" accepts them:
 
   stuck  A flat line looks like a board lying still: easy to rebuild.
          Physics: a real sensor always has noise, so it never repeats all six
-         values exactly. In 47 000 real samples this never happened once.
+         values exactly. In 48 500 real samples this never happened once.
   spike  One wrong sample is diluted 1:100 in the window's average error.
          Physics: the board has mass, so its rotation rate cannot jump away and
          straight back within one 10 ms sample.
