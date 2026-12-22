@@ -66,3 +66,24 @@ class Normalizer:
 
     def transform(self, windows: np.ndarray) -> np.ndarray:
         return ((windows - self.mean) / self.std).astype(np.float32)          # BOŞLUK 5
+
+
+def split_blocks(x: np.ndarray, block: int = 1000, val_every: int = 5,
+                 val_offset: int = 2) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Split a recording into blocks of `block` samples (10 s); every `val_every`-th block
+    goes to validation, the rest to training.
+
+    Why blocks and not random windows? Windows overlap: with stride 10 a window shares
+    90 % of its samples with its neighbour. Random windows in validation would then be
+    almost copies of training windows, and the validation error would look too good.
+    Why not just the last 20 %? Recordings end with the board lying still, so the
+    validation set would be the easiest part.
+    """
+    train, val = [], []
+    for j, start in enumerate(range(0, len(x), block)):
+        piece = x[start:start + block]
+        if j % val_every == val_offset:                                        # BOŞLUK 1
+            val.append(piece)
+        else:
+            train.append(piece)
+    return train, val
