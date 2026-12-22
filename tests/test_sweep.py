@@ -2,12 +2,30 @@ import numpy as np
 import pytest
 
 from anomaly.rules import out_and_back
-from anomaly.sweep import phase_step_deg, vibration_recall_by_frequency
+from anomaly.sweep import (out_and_back_edge_hz, phase_step_deg,
+                           vibration_recall_by_frequency)
 
 
 @pytest.mark.parametrize("f, step", [(10, 36), (25, 90), (40, 144), (50, 180), (60, 144), (100, 0)])
 def test_phase_step_deg(f, step):
     assert phase_step_deg(f) == pytest.approx(step)
+
+
+@pytest.mark.parametrize("amplitude", [15.0, 30.0, 120.0])
+def test_out_and_back_edge_matches_the_rule_on_a_pure_sine(amplitude):
+    edge = out_and_back_edge_hz(amplitude, threshold=25.0)
+    t = np.arange(5000) / 100
+
+    def largest(f):
+        w = np.zeros((1, len(t), 6))
+        w[0, :, 3] = amplitude * np.sin(2 * np.pi * f * t + 0.3)
+        return out_and_back(w)[0]
+
+    assert largest(edge - 1.03) < 25.0 < largest(edge + 1.03)
+
+
+def test_out_and_back_edge_is_nan_when_the_vibration_is_too_weak():
+    assert np.isnan(out_and_back_edge_hz(10.0, threshold=25.0))
 
 
 def noisy_imu(n=3000, seed=0):

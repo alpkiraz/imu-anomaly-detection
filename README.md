@@ -13,8 +13,9 @@ known label: spike, vibration, stuck sensor and gyro bias.
 
 ## Results
 
-Trained on three recordings, tested on the fourth (`normal_04.csv`), which the models
-never saw. Each method gets the same false-alarm budget, so the only question is how
+Trained on three recordings, tested on the fourth (`normal_04.csv`), which was held out
+from training. It was not held out from design: I added the spike rule and the saturation
+gate after looking at results on it (see [Known limitations](#known-limitations)). Each method gets the same false-alarm budget, so the only question is how
 many faults it catches with it. Recall per fault kind:
 
 | Method | Bias | Spike | Stuck | Vibration (40 Hz) | Mean |
@@ -29,22 +30,37 @@ many faults it catches with it. Recall per fault kind:
 *At a 1 % false-alarm rate. At 5 %, the combined mean is 0.80, against 0.53 for
 the best single method.*
 
-<img src="docs/roc.png" width="420" alt="ROC curves of all methods on the unseen recording">
+<img src="docs/roc.png" width="420" alt="ROC curves of all methods on the test recording">
 
 ### Where each detector is blind
 
 The 40 Hz vibration in the table turned out to be easy for the spike rule. Sampled at
-100 Hz, a 40 Hz sine moves 144° per sample, so it changes direction at almost
-every sample, which is what the rule looks for. Repeating the test at every frequency
+100 Hz, a 40 Hz sine moves 144° per sample, so it often jumps and comes straight
+back, which is what the rule looks for. Repeating the test at every frequency
 from 2 to 48 Hz:
 
 <img src="docs/vibration_sweep.png" width="560" alt="Recall per vibration frequency">
 
-- **Spike rule:** blind below about 22 Hz, then 0.93 or more from 24 Hz up. The edge sits at
-  25 Hz, where the phase step reaches 90° and consecutive samples start to zig-zag.
-- **Autoencoder:** blind below 10 Hz, 0.83–0.84 from 16 Hz up. Hand motion lives
-  below about 10 Hz, so a slow vibration looks like normal handling. The network was never
-  told what vibration is.
+- **Spike rule:** 0.28 or less up to 22 Hz, then 0.93 or more from 24 Hz up.
+- **Autoencoder:** almost blind below 10 Hz, 0.83–0.84 from 16 Hz up. A likely reason is
+  that slow vibration resembles normal handling; I have not tested that separately. The
+  network was never told what vibration is.
+
+These edges hold for the injected vibration of 30 °/s (and 0.3 g), not for every vibration.
+For the spike rule the edge can be predicted. The largest one-sample out-and-back of a
+sine with amplitude A is `A · (1 − cos(2πf / fs))`, and the rule alarms when that exceeds
+its threshold (25.4 °/s at a 1 % false-alarm rate). A stronger vibration is therefore
+seen from a lower frequency on:
+
+| Gyro amplitude | Predicted edge | Measured (recall ≥ 0.5, 2 Hz steps) |
+|---:|---:|---:|
+| 15 °/s | 37.1 Hz | 38 Hz |
+| 30 °/s | 22.5 Hz | 24 Hz |
+| 60 °/s | 15.2 Hz | 16 Hz |
+| 120 °/s | 10.5 Hz | 14 Hz |
+
+The accelerometer amplitude was scaled along with the gyro. The formula ignores hand motion
+and noise.
 
 The two blind spots are different, which is why they are combined.
 
@@ -77,6 +93,10 @@ The two blind spots are different, which is why they are combined.
 
 ## Known limitations
 
+- **The test recording influenced the design.** The models were not trained on
+  `normal_04.csv`, but I added the spike rule and the saturation gate after seeing results
+  on it. The combined 0.72 may therefore be optimistic, and needs a check on a new recording
+  with the rules frozen.
 - **Faults are synthetic.** They were injected into real recordings. I have not yet
   checked the detectors on real faults.
 - **False alarms are too high at the deployed thresholds.** The combined detector
@@ -111,11 +131,11 @@ The two blind spots are different, which is why they are combined.
 python -m venv .venv
 .venv/Scripts/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 .venv/Scripts/python -m pip install numpy scikit-learn matplotlib pytest
-.venv/Scripts/python -m pytest                         # 53 tests
+.venv/Scripts/python -m pytest                         # 57 tests
 
 .venv/Scripts/python -m scripts.run_baseline           # baseline on one recording
 .venv/Scripts/python -m scripts.run_autoencoder        # trains models/autoencoder.pt (~15 s on a laptop CPU)
-.venv/Scripts/python -m scripts.run_all                # every method on the unseen recording
+.venv/Scripts/python -m scripts.run_all                # every method on the test recording
 .venv/Scripts/python -m scripts.sweep_vibration        # recall per vibration frequency
 ```
 

@@ -1,4 +1,4 @@
-"""Compare every detector, and their combination, on the same unseen recording.
+"""Compare every detector, and their combination, on the same recording, which was not used for training.
 
 Run scripts.run_autoencoder first (it trains and saves models/autoencoder.pt).
 
