@@ -1,0 +1,122 @@
+# imu-anomaly-detection
+
+Fault detection on real 100 Hz IMU data (MPU6500 on an ESP32), comparing a PyTorch
+1D-convolutional autoencoder, a statistical baseline and simple physics rules, and
+measuring where each one is blind.
+
+The data comes from my own recordings, made with
+[imu-ground-station](https://github.com/alpkiraz/imu-ground-station) and
+[esp32-imu-telemetry](https://github.com/alpkiraz/esp32-imu-telemetry): four sessions,
+8 minutes and about 48,500 samples of normal handling (still, roll, pitch, yaw,
+shaking, walking). Faults are injected into the clean data, so every window has a
+known label: spike, vibration, stuck sensor and gyro bias.
+
+## Results
+
+Trained on three recordings, tested on the fourth (`normal_04.csv`), which the models
+never saw. Each method gets the same false-alarm budget, so the only question is how
+many faults it catches with it. Recall per fault kind:
+
+| Method | Bias | Spike | Stuck | Vibration (40 Hz) | Mean |
+|---|---|---|---|---|---|
+| Statistical baseline | 0.01 | **1.00** | 0.16 | 0.04 | 0.30 |
+| Autoencoder | 0.02 | 0.00 | 0.00 | 0.83 | 0.21 |
+| Spike rule | 0.03 | **1.00** | 0.00 | **0.96** | 0.50 |
+| Stuck rule | 0.00 | 0.00 | **1.00** | 0.00 | 0.25 |
+| Bias rule | **0.14** | 0.00 | 0.30 | 0.00 | 0.11 |
+| **Combined** (autoencoder + 3 rules) | **0.16** | **1.00** | 0.89 | 0.83 | **0.72** |
+
+*At a 1 % false-alarm rate. At 5 %, the combined mean is 0.80, against 0.53 for
+the best single method.*
+
+<img src="docs/roc.png" width="420" alt="ROC curves of all methods on the unseen recording">
+
+### Where each detector is blind
+
+The 40 Hz vibration in the table turned out to be easy for the spike rule. Sampled at
+100 Hz, a 40 Hz sine moves 144° per sample, so it changes direction at almost
+every sample, which is what the rule looks for. Repeating the test at every frequency
+from 2 to 48 Hz:
+
+<img src="docs/vibration_sweep.png" width="560" alt="Recall per vibration frequency">
+
+- **Spike rule:** blind below about 22 Hz, then 0.93 or more from 24 Hz up. The edge sits at
+  25 Hz, where the phase step reaches 90° and consecutive samples start to zig-zag.
+- **Autoencoder:** blind below 10 Hz, 0.83–0.84 from 16 Hz up. Hand motion lives
+  below about 10 Hz, so a slow vibration looks like normal handling. The network was never
+  told what vibration is.
+
+The two blind spots are different, which is why they are combined.
+
+## What I found
+
+- **Reconstruction error sees unusual shapes, not wrong values.** A stuck sensor
+  draws a flat line, which looks like a board lying still and is the easiest thing to
+  rebuild (autoencoder AUC 0.48). A gyro bias of 5 °/s is a small, plausible offset
+  next to real motion (AUC 0.51). Both needed physics instead:
+  - a real sensor is never noise-free, so six identical values in a row mean "stuck".
+    This did not happen once in 48,500 real samples;
+  - when the board is still, the gyro must read its resting bias,
+    (−0.95, +0.85, +0.14) °/s in all four recordings. The bias rule catches 100 % of
+    biased windows while the board is still, with no false alarms. During motion the
+    offset is hidden, which is why real systems estimate gyro bias continuously as a
+    Kalman filter state.
+- **A spike is diluted 1:100 in a window's average error**, so the autoencoder misses
+  it at a 1 % false-alarm rate. The rule that catches it uses inertia: the rotation
+  rate cannot jump away and straight back within one 10 ms sample.
+- **Distribution shift is the main source of false alarms.** Trained on the first
+  30 s of one recording and tested on the rest, the baseline raised alarms on 27 % of
+  normal windows. All of them came from fast shaking, which the training part did not
+  contain. Three more recordings with varied motion brought this down to 4 %.
+- **The sensor saturates.** The MPU6500 runs at its default range (±250 °/s, ±2 g),
+  and hard shaking clips the gyro in 9–11 % of samples. Windows with three or more
+  samples at the limit are reported as "out of range" and not scored (23 % of the
+  test recording).
+- **Validation by 10 s blocks, not random windows.** Windows overlap by 90 %, so random
+  validation windows would be near-copies of training windows.
+
+## Known limitations
+
+- **Faults are synthetic.** They were injected into real recordings. I have not yet
+  checked the detectors on real faults.
+- **False alarms are too high at the deployed thresholds.** The combined detector
+  flags 10.3 % of normal test windows. The autoencoder threshold, taken from the
+  validation blocks, is too low for the test recording, which has harder shaking than the
+  training data. Combining scores by dividing each by its own threshold also assumes
+  that every threshold is calibrated on the same kind of data.
+- **The data is small.** It is about 8 minutes from one board, one person and one
+  room. The precision is low (0.03–0.04) because only 1.6 % of test windows contain a
+  fault, so even a 1 % false-alarm rate outnumbers real alarms.
+- **The fixed-budget table reads its thresholds from the test set**, so it compares
+  methods. It does not promise how a deployed system would perform.
+
+## How it works
+
+| File | What it does |
+|---|---|
+| `anomaly/data.py` | reads ground-station CSVs, splits at time gaps, cuts 1 s windows (stride 0.5 s), normalizes per channel, splits into 10 s train/validation blocks |
+| `anomaly/inject.py` | spike, 40 Hz vibration, stuck sensor and gyro bias, with per-sample labels |
+| `anomaly/baseline.py` | 14 features per window (std, largest jump, gyro-vs-accelerometer angle change), robust z-score (median/MAD) |
+| `anomaly/model.py` | conv autoencoder: 100 × 6 window → 16 × 13 code → 100 × 6 |
+| `anomaly/train.py` | Adam, MSE, keeps the best validation epoch; score = error of the worst channel |
+| `anomaly/rules.py` | stuck, spike (one-sample out-and-back), still-board bias, saturation |
+| `anomaly/combine.py` | each score divided by its own threshold, largest wins, and the name of the detector that alarmed |
+| `anomaly/metrics.py`, `anomaly/sweep.py` | precision/recall/F1/AUC, recall at a fixed false-alarm rate, frequency sweep |
+
+<img src="docs/loss.png" width="380" alt="Training and validation loss">
+
+## Run
+
+```
+python -m venv .venv
+.venv/Scripts/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv/Scripts/python -m pip install numpy scikit-learn matplotlib pytest
+.venv/Scripts/python -m pytest                         # 53 tests
+
+.venv/Scripts/python -m scripts.run_baseline           # baseline on one recording
+.venv/Scripts/python -m scripts.run_autoencoder        # trains models/autoencoder.pt (~15 s on a laptop CPU)
+.venv/Scripts/python -m scripts.run_all                # every method on the unseen recording
+.venv/Scripts/python -m scripts.sweep_vibration        # recall per vibration frequency
+```
+
+Tests run on every push with GitHub Actions on Linux, using CPU-only PyTorch.
