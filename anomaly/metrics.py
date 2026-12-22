@@ -49,3 +49,22 @@ def print_report(name, rows):
     a = rows["all"]
     print(f"{'all':<10} {a['recall']:7.2f} {a['auc']:6.3f}   precision {a['precision']:.2f}"
           f"  F1 {a['f1']:.2f}  false alarms {a['false_alarm_rate']:.1%}")
+
+
+def recall_at_false_alarm(scores, labels, kinds, false_alarm=0.01):
+    """Recall per fault kind when the threshold lets exactly `false_alarm` of the
+    normal windows through.
+
+    This compares methods FAIRLY: each one gets the same false-alarm budget, so the
+    only question left is how many faults it catches with it. (Thresholds here are
+    read from the test set itself, so this is for comparing methods, not a promise
+    about a deployed system.)
+    """
+    scores, labels, kinds = map(np.asarray, (scores, labels, kinds))
+    threshold = np.quantile(scores[labels == 0], 1 - false_alarm)             # BOŞLUK 7
+    out = {kind: float((scores[kinds == kind] > threshold).mean())
+           for kind in sorted(set(kinds) - {"normal"})}
+    # Plain average over kinds, so a kind with many windows (long bias faults) does not
+    # dominate the summary.
+    out["mean"] = float(np.mean(list(out.values())))
+    return out
